@@ -49,3 +49,6 @@ blogs/
 # Google Ads campaign: source, copy and finished assets, kept local only.
 /marketing/google-ads/
 
+
+# Claude Code local settings and preview configs (machine-specific paths), kept local only.
+/.claude/
