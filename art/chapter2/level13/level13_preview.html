@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Level 13 art preview</title>
+<style>
+  html,body{margin:0;background:#05080c;color:#cfd8e3;font:14px/1.45 system-ui,sans-serif}
+  #bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 16px}
+  #bar b{font-weight:600;margin-right:8px}
+  #beats{display:contents}
+  button{background:#16212e;color:#cfd8e3;border:1px solid #2c3d50;border-radius:6px;padding:5px 10px;cursor:pointer}
+  button:hover{background:#1e2c3c}
+  label{display:inline-flex;gap:5px;align-items:center}
+  #view{position:relative;width:100%;aspect-ratio:1540/712;max-height:76vh;overflow:hidden;background:#000;touch-action:none;cursor:grab}
+  .l{position:absolute;inset:0;background-repeat:repeat-x;background-size:auto 100%}
+  #world{position:absolute;left:0;top:0;transform-origin:0 0}
+  #world img.play{position:absolute;left:0;top:0;display:block;max-width:none}
+  .drone{position:absolute}
+  .drone img{position:absolute;left:0;top:0;max-width:none}
+  .blade{position:absolute;max-width:none;animation:spin .14s linear infinite}
+  @keyframes spin{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.12)}}
+  .cone{position:absolute;background:rgba(255,90,70,.26)}
+  .step{position:absolute;width:36px;height:36px;margin:-18px 0 0 -18px;border-radius:50%;background:#ffd696;color:#0a0e14;
+        font-weight:700;font-size:18px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px rgba(0,0,0,.45)}
+  #beat{position:absolute;left:14px;top:10px;font-size:15px;color:#ffe2aa;text-shadow:0 1px 3px #000}
+  #scrub{width:100%;margin:0;display:block}
+  #steps{margin:10px 16px 4px;padding:0;list-style:none;display:grid;gap:4px}
+  #steps li{display:flex;gap:10px}
+  #steps li span{flex:none;width:24px;height:24px;border-radius:50%;background:#ffd696;color:#0a0e14;font-weight:700;
+        display:flex;align-items:center;justify-content:center;font-size:13px}
+  p{margin:8px 16px;color:#8b9aab}
+</style></head><body>
+<div id="bar"><b>Level 13 - The Quarantine Line</b>
+  <span id="beats"></span>
+  <label><input type="checkbox" id="cfar" checked>Background</label>
+  <label><input type="checkbox" id="cmid" checked>Midground</label>
+  <label><input type="checkbox" id="cplay" checked>Foreground</label>
+  <label><input type="checkbox" id="cdr" checked>Drones</label>
+  <label><input type="checkbox" id="cst" checked>Solution</label>
+</div>
+<div id="view">
+  <div class="l" id="far" style="background-image:url(bg13_far.png)"></div>
+  <div class="l" id="mid" style="background-image:url(bg13_mid.png)"></div>
+  <div id="world"><img class="play" id="play" src="level13_play.png" alt="" draggable="false"></div>
+  <div id="beat"></div>
+</div>
+<input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Scroll the level">
+<ol id="steps"></ol>
+<p>Drag the picture, use the slider or the arrow keys. Background moves at 0.2x, midground at 0.5x,
+foreground at 1x. The frame is what a phone shows: world y 124 to 480. Drones fly at 60 units a
+second and a roof cuts their cone. The two amber bars over the copy mean he has been told to stop.</p>
+<script>
+const LEVEL=7200, VH=712, PX=2, TOP=124, GROUND=440, DY=152;
+const BEATS=[[0, "1  Road in"], [1100, "2  Gatehouse"], [2900, "3  Drone yard"], [4100, "4  Checkpoint office"], [5300, "5  Wash tunnel"], [6250, "6  Inner wall"]], DRONES=[[1250, 2350], [2950, 3600], [3450, 4100], [4150, 5000]], ROOFS=[[1480, 2040, 290], [2190, 2410, 376], [3050, 3240, 320], [3420, 3610, 320], [3800, 3990, 320], [4250, 4950, 290], [5420, 5750, 260], [5760, 6090, 260]], STEPS=[[500, 300, "Walk the copy up the road. Nothing watches here."], [1556, 330, "Leave him under the porch. The card door stops him and the roof hides him from the drone."], [1448, 350, "Wait for the drone to pass, then climb the crate and the roof."], [2110, 290, "Drop behind the crates."], [2300, 352, "Crawl through the pipe: hidden from the drone and from the guard."], [2452, 318, "Take the access card from behind the guard."], [2432, 356, "Switch on the loudspeaker. The guard walks onto the hoist to check it."], [2590, 384, "Raise the hoist. He is off the road."], [1640, 318, "Go back and open the card door from inside. The copy walks through the gatehouse."], [3136, 300, "Under the shelter, press interact beside him: he stops."], [3515, 300, "When the drone turns away, release him and walk to the next roof."], [3895, 300, "Two drones overlap here: wait for both."], [4300, 318, "Park him under the porch."], [4218, 350, "Climb the crate and cross the roof between drone passes."], [4940, 360, "Crawl under the jammed shutter."], [4776, 330, "Switch the rover off from behind."], [4470, 336, "Take the card from the guard asleep at the desk."], [4390, 318, "Open the card door, then raise the shutter and the boom from the wall switch."], [5600, 320, "Hold him before the tunnel, shut the valve, then release him."], [6500, 330, "Ride the hoist over the wall together."]];
+const view=document.getElementById('view'), scrub=document.getElementById('scrub');
+const far=document.getElementById('far'), mid=document.getElementById('mid'), world=document.getElementById('world');
+const stepsEl=document.getElementById('steps');
+world.style.width=(LEVEL*PX)+'px'; world.style.height=VH+'px';
+let cam=0, lastBeat=-1;
+function maxCam(){return LEVEL*PX - view.clientWidth*VH/view.clientHeight;}
+function beatOf(wx){let i=0;BEATS.forEach((b,k)=>{if(wx>=b[0])i=k;});return i;}
+function draw(){
+  const k=view.clientHeight/VH, x=cam*k;
+  far.style.backgroundPositionX=(-x*0.2)+'px';
+  mid.style.backgroundPositionX=(-x*0.5)+'px';
+  world.style.transform='translate('+(-x)+'px,0) scale('+k+')';
+  const bi=beatOf(cam/PX+250);
+  document.getElementById('beat').textContent=BEATS[bi][1];
+  if(bi!==lastBeat){lastBeat=bi;stepsEl.innerHTML='';
+    STEPS.forEach((s,n)=>{if(beatOf(s[0])===bi){const li=document.createElement('li');
+      const sp=document.createElement('span');sp.textContent=n+1;li.appendChild(sp);
+      li.appendChild(document.createTextNode(s[2]));stepsEl.appendChild(li);}});}
+  scrub.value=Math.round(1000*cam/maxCam());
+}
+function setCam(v){cam=Math.max(0,Math.min(maxCam(),v));draw();}
+scrub.addEventListener('input',()=>setCam(maxCam()*scrub.value/1000));
+let drag=null;
+view.addEventListener('pointerdown',e=>{drag={x:e.clientX,c:cam};view.setPointerCapture(e.pointerId);});
+view.addEventListener('pointermove',e=>{if(drag)setCam(drag.c-(e.clientX-drag.x)*VH/view.clientHeight);});
+view.addEventListener('pointerup',()=>drag=null);
+view.addEventListener('wheel',e=>{e.preventDefault();setCam(cam+(e.deltaX||e.deltaY));},{passive:false});
+addEventListener('keydown',e=>{if(e.key==='ArrowRight')setCam(cam+120);if(e.key==='ArrowLeft')setCam(cam-120);});
+addEventListener('resize',draw);
+const bs=document.getElementById('beats');
+for(const b of BEATS){const t=document.createElement('button');t.textContent=b[1];
+  t.onclick=()=>setCam(b[0]*PX);bs.appendChild(t);}
+const stepEls=STEPS.map((s,n)=>{const e=document.createElement('div');e.className='step';e.textContent=n+1;
+  e.style.left=(s[0]*PX)+'px';e.style.top=((s[1]-TOP)*PX)+'px';world.appendChild(e);return e;});
+const DW=72, DH=32, EX=36, EY=24, ROT=[[12, 3], [60, 3]], BW=24, BH=2.4;
+const drones=DRONES.map(r=>{const e=document.createElement('div');e.className='drone';
+  const c=document.createElement('div');c.className='cone';e.appendChild(c);
+  const i=document.createElement('img');i.src='drone13.png';i.width=DW*PX;i.height=DH*PX;i.alt='';e.appendChild(i);
+  ROT.forEach((r,n)=>{const b=document.createElement('img');b.className='blade';b.src='drone13_blade.png';b.alt='';
+    b.style.width=(BW*PX)+'px';b.style.height=(BH*PX)+'px';b.style.left=((r[0]-BW/2)*PX)+'px';b.style.top=((r[1]-BH/2)*PX)+'px';
+    b.style.animationDelay=(-0.05*n)+'s';e.appendChild(b);});
+  e.style.top=((DY-TOP)*PX)+'px';world.appendChild(e);return {e,c,r};});
+function tick(t){
+  for(const d of drones){
+    const span=d.r[1]-d.r[0], period=2*span/60, ph=(t/1000%period)/period;
+    const x=d.r[0]+span*(ph<0.5?ph*2:2-ph*2), cx=x+EX;
+    let yb=GROUND; for(const r of ROOFS){ if(cx>=r[0]&&cx<=r[1]) yb=r[2]; }
+    const h=yb-DY-EY, half=14+66*h/(GROUND-DY-EY);
+    d.e.style.left=(x*PX)+'px';
+    d.c.style.left=((EX-half)*PX)+'px'; d.c.style.top=(EY*PX)+'px';
+    d.c.style.width=(2*half*PX)+'px'; d.c.style.height=(h*PX)+'px';
+    const a=100*(half-6)/(2*half), b=100*(half+6)/(2*half);
+    d.c.style.clipPath='polygon('+a+'% 0,'+b+'% 0,100% 100%,0 100%)';
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+for(const [c,l] of [['cfar',[far]],['cmid',[mid]],['cplay',[document.getElementById('play')]],
+                    ['cdr',drones.map(d=>d.e)],['cst',stepEls.concat([stepsEl])]])
+  document.getElementById(c).onchange=e=>l.forEach(n=>n.style.display=e.target.checked?'':'none');
+document.getElementById('play').addEventListener('load',draw);
+draw();
+</script></body></html>
