@@ -1175,6 +1175,25 @@ urgent-priority thread mixing voices into 20ms buffers; `bgmusic.mp3` decoded on
 continues after leaving the app). Other platforms return `null` and fall back to korlibs' path.
 Confirmed on the S25 Ultra; other OEMs unknown (looks Samsung-specific).
 
+**1.1.8 audio fixes (2026-11-25, from 1.1.7's Play vitals).**
+- **Top crash: "stop() called on uninitialized AudioTrack"** (13 users, Android 7-8.1, 1.5-4GB). `primeAll`
+  opened ~25 korlibs `AudioTrack`s in one burst; old phones return broken tracks past their limit and
+  korlibs' cleanup throws on its own audio thread, beyond any try/catch. `primeAll` now skips every clip
+  `GameSfxOutput.isLoaded` (all of them on Android; iOS unchanged), and `AudioTrackCrashGuard` (installed in
+  `InfiltrateApplication`) swallows only that exception (`IllegalStateException` thrown from
+  `android.media.AudioTrack` with "uninitialized AudioTrack" - framework names, which R8 keeps) and logs
+  `audio_track_failed` to Analytics, since Play no longer sees it.
+- **bgmusic decode moved off the first level's load.** It ran on KorGE's GL thread: 10.4s on a Galaxy A52,
+  a frozen screen - and a Redmi Note 13 ANR'd in `surfaceDestroyed` when the app was hidden mid-load.
+  `MusicPcm.prewarm` (from `MainActivity.onCreate`) now loads it on a normal-priority thread while the menu
+  is up (`THREAD_PRIORITY_BACKGROUND` took 15s on the emulator - don't); the level's `get` waits for it if
+  still running (logs "level waited"). **Decoding is slow however the loop is written**: each of the
+  track's ~2,800 MP3 frames is a round trip to Android's media service (emulator: 10.4s, 0.9s of it
+  copying; the A52 took 17.9s off-thread with Samsung's decoder; forcing the software decoder changed
+  nothing). So the PCM is cached in `cacheDir` (`decoded_bgmusic.mp3_<size>.pcm`, ~13MB): decoded once per
+  install, then read back in 30-90ms. Costs ~13MB of memory from the menu on, plus the file. Emulator,
+  cached: level 7's longest GL freeze 1.0s (was 2.2-3.1s). A52 before the cache: 3.4s (was 10.4s).
+
 ## Real device bugs (engine/platform gotchas)
 
 1. **KorGE `Canvas` icons don't scale with density** - scale each by `size.minDimension / REFERENCE_PX`.
@@ -1182,7 +1201,7 @@ Confirmed on the S25 Ultra; other OEMs unknown (looks Samsung-specific).
 3. Menu SFX: `USAGE_ASSISTANCE_SONIFICATION` silently mutes on many phones (see Audio).
 4. **KorGE's `.play()` builds a new `AudioTrack` per call** - every clip is primed once at volume 0.0,
    ONCE per process (re-priming per reload accumulated `AudioTrack`s - a grey-screen cause).
-   Superseded on Android by `GameSfxOutput`.
+   Superseded on Android by `GameSfxOutput`; since 1.1.8 Android skips the korlibs priming entirely (see Audio).
 5. **`PlayerAnimations.load()` reallocated a 2048x2048 atlas and re-decoded the spritesheet every scene
    load** -> real `OutOfMemoryError`. Now a `@Volatile` process-wide singleton; per-scene bitmaps go
    through `SceneAssets`.

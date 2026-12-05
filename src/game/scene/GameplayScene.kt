@@ -164,6 +164,11 @@ class GameplayScene(
     private var touchJump: Boolean = false
     private var touchCrouch: Boolean = false
     private var touchInteract: Boolean = false
+    // Set on press-down and cleared once a frame has read it, like touchRightTap: the frame loop
+    // samples touchJump/touchInteract once per frame, so a tap released before the next frame
+    // (a quick tap on a slow device, measured on an Android tablet emulator) was never seen.
+    private var touchJumpTap: Boolean = false
+    private var touchInteractTap: Boolean = false
 
     // Gadgets state
     private var gadgetsShown: Boolean = false
@@ -2587,6 +2592,8 @@ class GameplayScene(
         touchJump = false
         touchCrouch = false
         touchInteract = false
+        touchJumpTap = false
+        touchInteractTap = false
 
         val controlsContainer = container().xy(0.0, 0.0).also { it.visible = !(Platform.isJvm && debugHideAllUi) }
 
@@ -2772,6 +2779,7 @@ class GameplayScene(
         }
         createImgBtn(jumpX, jumpY, jumpRadius, jumpBtnBitmap, COLOR_ACCENT_GREEN, { drawJumpArrow(COLOR_ACCENT_GREEN) }) {
             touchJump = it
+            if (it) touchJumpTap = true
         }
 
         val interactBtnCont: Container?
@@ -2784,6 +2792,7 @@ class GameplayScene(
                 start {
                     if (world.canInteract) {
                         touchInteract = true
+                        touchInteractTap = true
                         img.alpha = 0.6
                     }
                 }
@@ -2806,6 +2815,7 @@ class GameplayScene(
                 onDown {
                     if (world.canInteract) {
                         touchInteract = true
+                        touchInteractTap = true
                         img.alpha = 0.6
                     }
                 }
@@ -2818,7 +2828,10 @@ class GameplayScene(
             interactBtnImg = img
         } else {
             createTouchBtn(interactX, interactY, interactRadius, "", COLOR_ACCENT_CYAN, { drawInteractIcon(COLOR_ACCENT_CYAN) }) {
-                if (world.canInteract) touchInteract = it
+                if (world.canInteract) {
+                    touchInteract = it
+                    if (it) touchInteractTap = true
+                }
             }
             interactBtnCont = null
             interactBtnImg = null
@@ -3633,6 +3646,9 @@ class GameplayScene(
                 }
                 tutorialDarkOverlay.visible = false
                 clearTutorialHighlight()
+                // A tap made just before the hold must not fire when play resumes.
+                touchJumpTap = false
+                touchInteractTap = false
                 return@addUpdater
             }
 
@@ -3645,10 +3661,12 @@ class GameplayScene(
             touchRightTap = false
             val forwardTap = views.input.keys.justPressed(Key.RIGHT) || views.input.keys.justPressed(Key.D) || tapFromTouch || (rightPressed && !prevRightPressed)
             prevRightPressed = rightPressed
-            val jumpPressed = views.input.keys[Key.UP] || views.input.keys[Key.W] || views.input.keys[Key.SPACE] || touchJump
+            val jumpPressed = views.input.keys[Key.UP] || views.input.keys[Key.W] || views.input.keys[Key.SPACE] || touchJump || touchJumpTap
+            touchJumpTap = false
             val crouchPressed = views.input.keys[Key.DOWN] || views.input.keys[Key.S] || views.input.keys[Key.C] ||
                     views.input.keys[Key.LEFT_CONTROL] || views.input.keys[Key.RIGHT_CONTROL] || touchCrouch
-            val rawInteractPressed = views.input.keys[Key.E] || views.input.keys[Key.F] || views.input.keys[Key.ENTER] || touchInteract
+            val rawInteractPressed = views.input.keys[Key.E] || views.input.keys[Key.F] || views.input.keys[Key.ENTER] || touchInteract || touchInteractTap
+            touchInteractTap = false
             val interactPressed = rawInteractPressed && world.canInteract
             val canInteract = world.canInteract
             if (!touchInteract) {

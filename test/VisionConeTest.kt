@@ -192,6 +192,7 @@ class VisionConeTest {
      */
     @Test
     fun thePrisonerHasNoCone() = GameplaySceneArtTest.Harness().run {
+        val wasSilent = GameAudio.silentForTesting
         GameAudio.silentForTesting = true
         try {
             val container = views.stage.sceneContainer(views)
@@ -215,7 +216,7 @@ class VisionConeTest {
                 assertEquals(eyes, cones, "${level.id}: a cone that belongs to no guard, camera or rover")
             }
         } finally {
-            GameAudio.silentForTesting = false
+            GameAudio.silentForTesting = wasSilent
         }
     }
 }

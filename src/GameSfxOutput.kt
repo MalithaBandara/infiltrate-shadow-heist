@@ -26,6 +26,13 @@ interface GameSfxOutput {
     fun play(clipFile: String, volume: Float): Boolean
 
     /**
+     * Whether [prepare] loaded [clipFile] and the native path is running, so every [play] of it
+     * goes through here and korlibs never opens an output for it. GameAudio's primeAll skips the
+     * korlibs warm-up for such clips - see there.
+     */
+    fun isLoaded(clipFile: String): Boolean = false
+
+    /**
      * Best-effort: decodes and starts looping background music through the same native path as
      * one-shots (see this file's own doc comment on why that now matters). Returns true if the
      * native path is handling music from here on - GameAudio.kt's own music control falls back to

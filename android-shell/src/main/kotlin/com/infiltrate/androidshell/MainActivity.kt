@@ -2,6 +2,8 @@ package com.infiltrate.androidshell
 
 import android.os.Build
 import android.os.Bundle
+import android.os.Debug
+import android.util.Log
 import android.os.LocaleList
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -46,6 +48,7 @@ import game.model.LoadingScreenSignal
 import game.model.MapBackedGameProfileStorage
 import game.model.SystemLanguage
 import game.scene.DeviceViewport
+import game.scene.GameAudio
 import game.scene.GamePreload
 import game.scene.GameplayScene
 import korlibs.image.color.Colors
@@ -86,6 +89,10 @@ private const val LOADING_COVER_HOLD_MS = 150L
 
 /** How long the loading cover takes to fade off KorGE's own loading screen. */
 private const val LOADING_COVER_FADE_MS = 150
+
+/** The intent action Firebase Test Lab launches a game loop test with - see MainActivity.runTestLoop. */
+private const val TEST_LOOP_ACTION = "com.google.intent.action.TEST_LOOP"
+private const val TEST_LOOP_TAG = "InfiltrateTestLoop"
 
 /** How long a transition waits for a ready ad to reach the screen. Not a limit on the ad itself. */
 private const val INTERSTITIAL_DISPLAY_TIMEOUT_MS = 10_000L
@@ -140,6 +147,9 @@ class MainActivity : ComponentActivity() {
         // for a static holder to pin an Activity when the application Context does everything
         // SoundPool's asset loading needs.
         AndroidGameSfxOutputState.context = applicationContext
+        // The level music, decoded on a background thread while the menu is up instead of inside
+        // the first level's load on KorGE's thread (10s of frozen loading screen on a Galaxy A52).
+        AndroidGameSfxOutputState.prewarmMusic(GameAudio.MUSIC_FILE)
         // The player's atlas, the fonts and every level's shared art, decoded on a background
         // thread while the menu is up, so the first level's loading screen has only that level's
         // own art left to load - see GamePreload. Its resourcesVfs reads need the Context from the
@@ -190,8 +200,9 @@ class MainActivity : ComponentActivity() {
         }
 
         // Google's consent message (GDPR) before the first ad request - see AdPrivacy. Nothing below
-        // starts the ads SDK until this reports.
-        AdConsent.gather(this)
+        // starts the ads SDK until this reports. Never on a Test Lab run: real ads on Google's test
+        // phones would count as invalid traffic, and without consent no ad is ever requested.
+        if (!isTestLoop) AdConsent.gather(this)
 
         setContent {
             // Google Mobile Ads SDK requires this before any ad request will succeed - matches
@@ -252,6 +263,47 @@ class MainActivity : ComponentActivity() {
                 InterstitialAdContent()
             }
         }
+        if (isTestLoop) runTestLoop()
+    }
+
+    /** Launched by a Firebase Test Lab game loop test (debug builds only - see src/debug/AndroidManifest.xml). */
+    private val isTestLoop: Boolean
+        get() = BuildConfig.DEBUG && intent?.action == TEST_LOOP_ACTION
+
+    /**
+     * A Test Lab game loop: sits on the menu as a player would, starts a level, and logs memory
+     * every 10s for a minute, so the run's logcat shows how far the load got and what killed it.
+     * Scenario 1 (the default) is level 7, scenario 2 is level 1 as a control.
+     */
+    private fun runTestLoop() {
+        val scenario = intent.getIntExtra("scenario", 1)
+        val levelId = if (scenario == 2) "level_1" else "level_7"
+        lifecycleScope.launch {
+            delay(8_000)
+            logTestLoopMemory("scenario $scenario: menu, starting $levelId")
+            startLevel(levelId)
+            for (second in 5..60 step 5) {
+                delay(5_000)
+                logTestLoopMemory("scenario $scenario: $levelId t+${second}s")
+            }
+            Log.i(TEST_LOOP_TAG, "scenario $scenario: $levelId still running after 60s - finishing")
+            finish()
+        }
+    }
+
+    private fun logTestLoopMemory(label: String) {
+        val info = Debug.MemoryInfo()
+        Debug.getMemoryInfo(info)
+        val runtime = Runtime.getRuntime()
+        val system = android.app.ActivityManager.MemoryInfo()
+        (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(system)
+        Log.i(
+            TEST_LOOP_TAG,
+            "$label | pss=${info.totalPss / 1024}MB java=${(runtime.totalMemory() - runtime.freeMemory()) shr 20}MB" +
+                "/${runtime.maxMemory() shr 20}MB native=${Debug.getNativeHeapAllocatedSize() shr 20}MB" +
+                " graphics=${info.getMemoryStat("summary.graphics")}KB" +
+                " deviceAvail=${system.availMem shr 20}MB/${system.totalMem shr 20}MB low=${system.lowMemory}"
+        )
     }
 
     // Called every time GameplayScene.kt leaves gameplay back to the menu (QUIT / RETURN TO MENU /
@@ -470,8 +522,8 @@ class MainActivity : ComponentActivity() {
         AndroidGameSfxOutputState.resumeEngine()
         GameAppLifecycle.markForeground()
         // A no-op once consent has settled; otherwise a retry for a launch that was offline, which
-        // would leave ads off for the rest of the process.
-        AdConsent.gather(this)
+        // would leave ads off for the rest of the process. Never in a Test Lab run (see onCreate).
+        if (!isTestLoop) AdConsent.gather(this)
     }
 
     override fun onDestroy() {

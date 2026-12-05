@@ -80,4 +80,6 @@ tasks.withType<JavaExec>().configureEach {
 
 tasks.withType<Test>().configureEach {
     maxHeapSize = "2g"
+    // No game music or sound out of the speakers while tests run - see GameAudio.silentForTesting.
+    environment("INFILTRATE_SILENT_AUDIO", "1")
 }

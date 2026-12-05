@@ -16,5 +16,6 @@ class InfiltrateApplication : Application() {
         StoreBilling.setApplication(this)
         StoreBilling.initialize(BuildConfig.REVENUECAT_GOOGLE_KEY)
         GameAnalytics.sink = FirebaseGameAnalyticsSink.createOrNull(this)
+        AudioTrackCrashGuard.install()
     }
 }

@@ -181,6 +181,7 @@ class GameplaySceneArtTest {
     @OptIn(KorgeInternal::class)
     @Test
     fun everyLevelDrawsTheSameWithLevelScopedArt() = Harness().run {
+        val wasSilent = GameAudio.silentForTesting
         GameAudio.silentForTesting = true
         // Level 4's first start hands out a free Checkpoints and shows a tip for it
         // (Level4CheckpointGift) - a second start does neither, so the two builds compared below
@@ -232,7 +233,7 @@ class GameplaySceneArtTest {
         } finally {
             if (giftBefore == null) views.storage.remove(Level4CheckpointGift.KEY) else views.storage[Level4CheckpointGift.KEY] = giftBefore
             SceneAssets.loadAllLevelArt = false
-            GameAudio.silentForTesting = false
+            GameAudio.silentForTesting = wasSilent
         }
     }
 }

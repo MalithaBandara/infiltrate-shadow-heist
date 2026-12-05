@@ -99,10 +99,28 @@ class GameSounds(
      * quick succession is exactly the kind of thing that can fail on a real device even though it
      * didn't on the first, cold call - if it does, this must not take the rest of scene setup down
      * with it. Priming is a latency optimization; the scene loading at all is not optional.
+     *
+     * Skipped for every clip [gameSfxOutput] loaded (Android's native mixer): those play through
+     * the mixer, never korlibs, so warming korlibs up for them bought nothing - and opening ~25
+     * `AudioTrack`s in one burst was 1.1.7's top crash. Older phones (Android 7-8.1, 1.5-4GB)
+     * hand back broken tracks past their limit, and korlibs' own cleanup then throws
+     * "stop() called on uninitialized AudioTrack" on its audio thread, out of this try/catch's
+     * reach (MainActivity's audio crash guard catches what is left). iOS primes exactly as before.
      */
     fun primeAll(context: CoroutineContext) {
-        gameSfxOutput?.prepare(GameAudio.SfxFile.ALL)
-        for (sound in listOf(stepA, stepB, impact, climb, uiClick, guardInvestigate, toastSuccess, cameraDetect, thunder, crateDrop, switchPress, leverThrow, missionFail, missionSuccess, powerupActivate, doorSlide, shutterOpen, shutterClose, chainSettle) + chainClanks + chainClinks) {
+        val native = gameSfxOutput
+        native?.prepare(GameAudio.SfxFile.ALL)
+        val f = GameAudio.SfxFile
+        val clips = listOf(
+            stepA to f.STEP_A, stepB to f.STEP_B, impact to f.IMPACT, climb to f.CLIMB, uiClick to f.UI_CLICK,
+            guardInvestigate to f.GUARD_INVESTIGATE, toastSuccess to f.TOAST_SUCCESS, cameraDetect to f.CAMERA_DETECT,
+            thunder to f.THUNDER, crateDrop to f.CRATE_DROP, switchPress to f.SWITCH_PRESS, leverThrow to f.LEVER_THROW,
+            missionFail to f.MISSION_FAIL, missionSuccess to f.MISSION_SUCCESS, powerupActivate to f.POWERUP_ACTIVATE,
+            doorSlide to f.DOOR_SLIDE, shutterOpen to f.SHUTTER_OPEN, shutterClose to f.SHUTTER_CLOSE,
+            chainSettle to f.CHAIN_SETTLE
+        ) + chainClanks.zip(f.CHAIN_CLANKS) + chainClinks.zip(f.CHAIN_CLINKS)
+        for ((sound, file) in clips) {
+            if (native?.isLoaded(file) == true) continue
             try {
                 sound?.play(context, PlaybackParameters(volume = 0.0))?.stop()
             } catch (_: Throwable) {
@@ -418,8 +436,12 @@ object GameAudio {
      * everywhere (silent no-op). GameplaySceneArtTest builds every level in quick succession in
      * one JVM, and on desktop korlibs plays through a native backend (waveOut on Windows) that is
      * not meant to have scenes torn down under it every few frames.
+     *
+     * On for every test run (build.gradle.kts sets INFILTRATE_SILENT_AUDIO for the Test tasks),
+     * so scene and rain tests do not play music out of the machine's speakers. Never set in a
+     * shipped build.
      */
-    internal var silentForTesting = false
+    internal var silentForTesting = korlibs.io.lang.Environment["INFILTRATE_SILENT_AUDIO"] == "1"
 
     suspend fun load(): GameSounds {
         if (silentForTesting) {

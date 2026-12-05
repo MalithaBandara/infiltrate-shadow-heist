@@ -21,6 +21,7 @@ import korlibs.audio.sound.AndroidNativeSoundProvider
 interface GameSfxOutput {
     fun prepare(clipFiles: List<String>)
     fun play(clipFile: String, volume: Float): Boolean
+    fun isLoaded(clipFile: String): Boolean = false
     fun prepareMusic(clipFile: String): Boolean
     fun setMusicVolume(volume: Float)
     fun stopMusic()
@@ -56,6 +57,15 @@ object AndroidGameSfxOutputState {
 
     fun resumeEngine() {
         activeEngine?.resumeEngine()
+    }
+
+    /**
+     * Starts decoding the level music on a background thread, so the first level's load doesn't
+     * (see MusicPcm). Call once [context] is set; safe to call again.
+     */
+    fun prewarmMusic(assetPath: String) {
+        val c = context ?: return
+        MusicPcm.prewarm(c, assetPath)
     }
 }
 
@@ -100,7 +110,6 @@ private class AndroidGameSfxOutput : GameSfxOutput, PausableAudioEngine {
 
     private val clips = mutableMapOf<String, Clip>()
     private val voices = CopyOnWriteArrayList<Voice>()
-    private var musicPcm: DecodedPcm? = null
     private var musicVoice: Voice? = null
     private var sharedSessionId: Int? = null
 
@@ -132,15 +141,18 @@ private class AndroidGameSfxOutput : GameSfxOutput, PausableAudioEngine {
         return true
     }
 
+    override fun isLoaded(clipFile: String): Boolean = track != null && clips.containsKey(clipFile)
+
     override fun prepareMusic(clipFile: String): Boolean {
         if (musicVoice != null) return true
         val context = AndroidGameSfxOutputState.context ?: return false
         resolveSharedSessionId(context)
         return try {
-            // Cached separately from musicVoice so a later stopMusic() + prepareMusic() (RESTART,
-            // RETRY, a fresh level) replays from the already-decoded PCM instead of re-running
-            // MediaCodec every time - decoding is the expensive part, not adding a Voice.
-            val pcm = musicPcm ?: decodeMp3ToPcm(context, clipFile)?.also { musicPcm = it } ?: return false
+            // Decoded once per process (MusicPcm), so a later stopMusic() + prepareMusic()
+            // (RESTART, RETRY, a fresh level) replays from the same PCM. Usually already decoded
+            // in the background while the menu was up (AndroidGameSfxOutputState.prewarmMusic);
+            // if that is still running this waits for it rather than decoding twice.
+            val pcm = MusicPcm.get(context, clipFile) ?: return false
             ensureEngineStarted()
             if (track == null) return false
             val voice = Voice(pcm.data, pcm.channels, 0, 0f, looping = true)
@@ -285,101 +297,6 @@ private class AndroidGameSfxOutput : GameSfxOutput, PausableAudioEngine {
         }
     }
 
-    private class DecodedPcm(val data: ShortArray, val channels: Int)
-
-    /**
-     * Standard `MediaExtractor`/`MediaCodec` decode-to-PCM, run once at prepareMusic() time - the
-     * whole ~73s track is short enough to hold fully decoded (44.1kHz stereo 16-bit for that
-     * duration is a few MB), so the mixer thread never has to decode on the fly.
-     */
-    private fun decodeMp3ToPcm(context: Context, assetPath: String): DecodedPcm? {
-        val extractor = MediaExtractor()
-        var codec: MediaCodec? = null
-        return try {
-            context.assets.openFd(assetPath).use { afd ->
-                extractor.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-            }
-            var trackIndex = -1
-            var format: MediaFormat? = null
-            for (i in 0 until extractor.trackCount) {
-                val f = extractor.getTrackFormat(i)
-                val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("audio/")) {
-                    trackIndex = i
-                    format = f
-                    break
-                }
-            }
-            if (trackIndex < 0 || format == null) return null
-            extractor.selectTrack(trackIndex)
-            val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
-            val c = MediaCodec.createDecoderByType(mime)
-            codec = c
-            c.configure(format, null, null, 0)
-            c.start()
-
-            var outChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            val chunks = ArrayList<ShortArray>()
-            var totalShorts = 0
-            val bufferInfo = MediaCodec.BufferInfo()
-            var sawInputEOS = false
-            var sawOutputEOS = false
-
-            while (!sawOutputEOS) {
-                if (!sawInputEOS) {
-                    val inIndex = c.dequeueInputBuffer(10_000)
-                    if (inIndex >= 0) {
-                        val inBuffer = c.getInputBuffer(inIndex)!!
-                        val sampleSize = extractor.readSampleData(inBuffer, 0)
-                        if (sampleSize < 0) {
-                            c.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            sawInputEOS = true
-                        } else {
-                            c.queueInputBuffer(inIndex, 0, sampleSize, extractor.sampleTime, 0)
-                            extractor.advance()
-                        }
-                    }
-                }
-                val outIndex = c.dequeueOutputBuffer(bufferInfo, 10_000)
-                when {
-                    outIndex >= 0 -> {
-                        val outBuffer = c.getOutputBuffer(outIndex)
-                        if (outBuffer != null && bufferInfo.size > 0) {
-                            outBuffer.order(ByteOrder.LITTLE_ENDIAN)
-                            outBuffer.position(bufferInfo.offset)
-                            outBuffer.limit(bufferInfo.offset + bufferInfo.size)
-                            val shortBuf = outBuffer.asShortBuffer()
-                            val chunk = ShortArray(shortBuf.remaining())
-                            shortBuf.get(chunk)
-                            chunks.add(chunk)
-                            totalShorts += chunk.size
-                        }
-                        c.releaseOutputBuffer(outIndex, false)
-                        if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                            sawOutputEOS = true
-                        }
-                    }
-                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        outChannels = c.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                    }
-                }
-            }
-            val result = ShortArray(totalShorts)
-            var offset = 0
-            for (chunk in chunks) {
-                chunk.copyInto(result, offset)
-                offset += chunk.size
-            }
-            DecodedPcm(result, outChannels)
-        } catch (_: Throwable) {
-            null
-        } finally {
-            try { codec?.stop() } catch (_: Throwable) {}
-            try { codec?.release() } catch (_: Throwable) {}
-            try { extractor.release() } catch (_: Throwable) {}
-        }
-    }
-
     private class WavPcm(val sampleRate: Int, val channels: Int, val bitsPerSample: Int, val data: ByteArray) {
         fun toShortArray(): ShortArray {
             val n = data.size / 2
@@ -434,6 +351,245 @@ private class AndroidGameSfxOutput : GameSfxOutput, PausableAudioEngine {
         const val SAMPLE_RATE = 44100
         const val CHUNK_FRAMES = 882 // 20ms @ 44.1kHz
         const val CHUNK_SAMPLES = CHUNK_FRAMES * 2 // stereo interleaved
+    }
+}
+
+private class DecodedPcm(val data: ShortArray, val channels: Int)
+
+/**
+ * bgmusic.mp3's decoded PCM, once per process. Decoding used to run inside the first level's
+ * load on KorGE's GL thread: 10.4s on a Galaxy A52 (Samsung's hardware MP3 decoder, Test Lab
+ * 2026-11-24), the whole time a frozen screen - and a Redmi Note 13 ANR'd when Android had to wait
+ * for that thread while the app was being hidden mid-load. [prewarm] now decodes it on a
+ * background thread while the menu is up; [get] waits for that decode if it is still running and
+ * only decodes itself if none was started (or it failed). After the first launch it is read from
+ * the cache folder instead of decoded (see [loadOrDecode]). Costs ~13MB of memory from the menu
+ * on, and ~13MB in the cache folder.
+ */
+private object MusicPcm {
+    private val lock = Object()
+    private var pcm: DecodedPcm? = null
+    private var decoding = false
+
+    fun prewarm(context: Context, assetPath: String) {
+        synchronized(lock) {
+            if (pcm != null || decoding) return
+            decoding = true
+        }
+        // Normal priority, not THREAD_PRIORITY_BACKGROUND: in the background group it took 15s on
+        // the emulator (competing with the intro video and GamePreload), long enough that the first
+        // level sat waiting for it in [get].
+        Thread({
+            val result = loadOrDecode(context, assetPath)
+            synchronized(lock) {
+                pcm = result
+                decoding = false
+                lock.notifyAll()
+            }
+        }, "MusicDecode").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    fun get(context: Context, assetPath: String): DecodedPcm? {
+        synchronized(lock) {
+            if (decoding) {
+                val waitStart = android.os.SystemClock.elapsedRealtime()
+                while (decoding) lock.wait()
+                android.util.Log.i("GameSfxOutput", "level waited ${android.os.SystemClock.elapsedRealtime() - waitStart}ms for the music decode")
+            }
+            pcm?.let { return it }
+        }
+        // No background decode ran, or it failed: decode here, the old way.
+        val result = loadOrDecode(context, assetPath)
+        synchronized(lock) { if (pcm == null) pcm = result }
+        return result
+    }
+
+    /**
+     * The decoded PCM from the app's cache folder when an earlier launch saved it, else a fresh
+     * [decode] that is then saved there. Decoding costs ~10s on slow phones however the loop is
+     * written - each of the track's ~2,800 MP3 frames is a round trip to Android's media service
+     * (measured on the emulator: 10.4s, of which only 0.9s was copying) - so it should happen
+     * once per install, not once per launch. Reading the ~13MB file back takes well under a
+     * second. The name carries the asset's size, so a changed bgmusic.mp3 is decoded again;
+     * Android may clear the cache folder at any time, which only means one more decode.
+     */
+    private fun loadOrDecode(context: Context, assetPath: String): DecodedPcm? {
+        val assetLength = try {
+            context.assets.openFd(assetPath).use { it.length }
+        } catch (_: Throwable) {
+            return decode(context, assetPath)
+        }
+        val file = java.io.File(context.cacheDir, "decoded_${assetPath.substringAfterLast('/')}_$assetLength.pcm")
+        readCache(file)?.let { return it }
+        val pcm = decode(context, assetPath) ?: return null
+        writeCache(file, pcm)
+        return pcm
+    }
+
+    // Layout: magic, channels, sample count (ints), then the samples, all little-endian.
+    private const val CACHE_MAGIC = 0x50434d31 // "PCM1"
+
+    private fun readCache(file: java.io.File): DecodedPcm? {
+        if (!file.isFile) return null
+        return try {
+            val started = android.os.SystemClock.elapsedRealtime()
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                val buf = raf.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, raf.length())
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                if (buf.remaining() < 12 || buf.int != CACHE_MAGIC) return null
+                val channels = buf.int
+                val count = buf.int
+                if (channels !in 1..2 || count < 0 || buf.remaining().toLong() != count * 2L) return null
+                val data = ShortArray(count)
+                buf.asShortBuffer().get(data)
+                android.util.Log.i("GameSfxOutput", "read ${file.name} in ${android.os.SystemClock.elapsedRealtime() - started}ms")
+                DecodedPcm(data, channels)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun writeCache(file: java.io.File, pcm: DecodedPcm) {
+        val tmp = java.io.File(file.parentFile, file.name + ".tmp")
+        try {
+            // Older files (a previous bgmusic.mp3) are left for nothing - clear them first.
+            file.parentFile?.listFiles { f -> f.name.startsWith("decoded_") && f.name != file.name }?.forEach { it.delete() }
+            java.io.FileOutputStream(tmp).channel.use { ch ->
+                val header = java.nio.ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                header.putInt(CACHE_MAGIC).putInt(pcm.channels).putInt(pcm.data.size).flip()
+                while (header.hasRemaining()) ch.write(header)
+                val chunk = java.nio.ByteBuffer.allocate(64 * 1024).order(ByteOrder.LITTLE_ENDIAN)
+                val shorts = chunk.asShortBuffer()
+                var offset = 0
+                while (offset < pcm.data.size) {
+                    val n = minOf(shorts.capacity(), pcm.data.size - offset)
+                    shorts.clear()
+                    shorts.put(pcm.data, offset, n)
+                    chunk.position(0).limit(n * 2)
+                    while (chunk.hasRemaining()) ch.write(chunk)
+                    offset += n
+                }
+            }
+            if (!tmp.renameTo(file)) tmp.delete()
+        } catch (_: Throwable) {
+            tmp.delete()
+        }
+    }
+
+    /**
+     * Standard `MediaExtractor`/`MediaCodec` decode-to-PCM - the whole ~73s track is short enough
+     * to hold fully decoded, so the mixer thread never has to decode on the fly. Feeds every free
+     * input buffer and drains every ready output each pass, and only waits (1ms) when a pass made
+     * no progress: the old loop queued one input then waited up to 10ms for one output, every
+     * frame, stalling whenever the decoder wanted input instead.
+     */
+    private fun decode(context: Context, assetPath: String): DecodedPcm? {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        return try {
+            context.assets.openFd(assetPath).use { afd ->
+                extractor.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            }
+            var trackIndex = -1
+            var format: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    trackIndex = i
+                    format = f
+                    break
+                }
+            }
+            if (trackIndex < 0 || format == null) return null
+            extractor.selectTrack(trackIndex)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
+            val c = MediaCodec.createDecoderByType(mime)
+            codec = c
+            c.configure(format, null, null, 0)
+            c.start()
+
+            var outChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val chunks = ArrayList<ShortArray>()
+            var totalShorts = 0
+            val bufferInfo = MediaCodec.BufferInfo()
+            var sawInputEOS = false
+            var sawOutputEOS = false
+            var progressed = true
+
+            while (!sawOutputEOS) {
+                while (!sawInputEOS) {
+                    val inIndex = c.dequeueInputBuffer(0)
+                    if (inIndex < 0) break
+                    val inBuffer = c.getInputBuffer(inIndex)!!
+                    val sampleSize = extractor.readSampleData(inBuffer, 0)
+                    if (sampleSize < 0) {
+                        c.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        sawInputEOS = true
+                    } else {
+                        c.queueInputBuffer(inIndex, 0, sampleSize, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                    progressed = true
+                }
+                // Wait only after a pass that moved nothing, and then briefly: a stalled pass is
+                // usually the decoder waiting for input we can't see yet, so a long wait here costs
+                // the whole wait every time (2,800 frames x 10ms was the old loop's ~10s).
+                var timeoutUs = if (progressed) 0L else if (sawInputEOS) 10_000L else 1_000L
+                progressed = false
+                drain@ while (true) {
+                    val outIndex = c.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                    timeoutUs = 0L
+                    when {
+                        outIndex >= 0 -> {
+                            val outBuffer = c.getOutputBuffer(outIndex)
+                            if (outBuffer != null && bufferInfo.size > 0) {
+                                outBuffer.order(ByteOrder.LITTLE_ENDIAN)
+                                outBuffer.position(bufferInfo.offset)
+                                outBuffer.limit(bufferInfo.offset + bufferInfo.size)
+                                val shortBuf = outBuffer.asShortBuffer()
+                                val chunk = ShortArray(shortBuf.remaining())
+                                shortBuf.get(chunk)
+                                chunks.add(chunk)
+                                totalShorts += chunk.size
+                            }
+                            c.releaseOutputBuffer(outIndex, false)
+                            progressed = true
+                            if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                                sawOutputEOS = true
+                                break@drain
+                            }
+                        }
+                        outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            outChannels = c.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            progressed = true
+                        }
+                        // INFO_TRY_AGAIN_LATER: nothing ready yet. (INFO_OUTPUT_BUFFERS_CHANGED
+                        // needs nothing with getOutputBuffer(index); the next pass picks up.)
+                        else -> break@drain
+                    }
+                }
+            }
+            val result = ShortArray(totalShorts)
+            var offset = 0
+            for (chunk in chunks) {
+                chunk.copyInto(result, offset)
+                offset += chunk.size
+            }
+            android.util.Log.i("GameSfxOutput", "decoded $assetPath in ${android.os.SystemClock.elapsedRealtime() - started}ms")
+            DecodedPcm(result, outChannels)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { codec?.stop() } catch (_: Throwable) {}
+            try { codec?.release() } catch (_: Throwable) {}
+            try { extractor.release() } catch (_: Throwable) {}
+        }
     }
 }
 
