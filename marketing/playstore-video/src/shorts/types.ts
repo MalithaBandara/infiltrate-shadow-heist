@@ -47,6 +47,12 @@ export type ShortDef = {
 	 * stands bottom-left over the gameplay. box: picture-in-picture frame. Its audio is the VO.
 	 */
 	presenter?: {src: string; mode?: 'key' | 'box'; at?: number};
+	/**
+	 * The game's own music (public/music/bgmusic.mp3) under the whole short, so a post scheduled
+	 * without a platform sound is never silent. from: seconds into the track (default
+	 * MUSIC_FROM, past its fade-in); volume: 0..1 (default MUSIC_VOLUME). false = no music.
+	 */
+	music?: {from?: number; volume?: number} | false;
 	/** Sound effects under public/sfx, at seconds on the timeline. */
 	sfx?: {src: string; at: number; volume?: number; dur?: number}[];
 	/** Extra white flashes (lightning) at seconds on the timeline. */
@@ -55,6 +61,12 @@ export type ShortDef = {
 	end?: number;
 	endTag?: string;
 };
+
+export const MUSIC_SRC = 'music/bgmusic.mp3';
+/** The track fades in over its first ~6 s; start past that so the short opens at full level. */
+export const MUSIC_FROM = 8;
+/** Under the sound effects, which carry the moment; the music is the bed. */
+export const MUSIC_VOLUME = 0.45;
 
 export const SAFE_TOP = 300;
 /** Top edge of a `square` clip's window: leaves two caption lines above it. */

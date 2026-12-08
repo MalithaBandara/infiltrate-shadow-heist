@@ -46,6 +46,8 @@ export const SHORTS: ShortDef[] = [
 			{at: 2.58, out: 3.1, lines: ['2'], kind: 'pop'},
 			{at: 5.5, out: 6.0, lines: ['3'], kind: 'pop'},
 		],
+		// A grab on each counter, which is timed to the catch.
+		sfx: [1.08, 2.58, 5.5].map((at) => ({src: 'sfx/climb.wav', at, volume: 0.8})),
 	},
 	{
 		// Run, leap into the pillar field, freeze mid-air with the question, then the clean answer.
@@ -54,6 +56,11 @@ export const SHORTS: ShortDef[] = [
 		captions: [
 			{at: 0.05, out: 2.45, lines: ['WOULD YOU MAKE', 'THIS JUMP?'], top: LOW, size: 160, accent: 'JUMP'},
 			{at: 4.0, lines: ['NO STOPS.'], top: LOW, size: 170},
+		],
+		sfx: [
+			// The freeze lands on 0.95 s (end of the first clip): a sting on the question.
+			{src: 'sfx/camera_detect.wav', at: 0.95, volume: 0.7},
+			{src: 'sfx/toast_success.wav', at: 4.0, volume: 0.6},
 		],
 	},
 	{
@@ -64,6 +71,8 @@ export const SHORTS: ShortDef[] = [
 			{at: 0.05, out: 5.3, lines: ["DON'T.", 'STAND.', 'UP.'], size: 150},
 			{at: 5.6, lines: ['NOW YOU', 'CAN.'], size: 150},
 		],
+		// The lasers ahead hum under the whole crouch.
+		sfx: [{src: 'sfx/loop_laser.wav', at: 0, volume: 0.3, dur: 6.8}],
 	},
 	{
 		// Hopping the hanging loads in the rain; lightning strikes at 12.33 s in the source.

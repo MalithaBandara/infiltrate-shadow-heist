@@ -16,7 +16,18 @@ import {Kinetic} from '../components/Kinetic';
 import {EndCard} from '../components/Scenes';
 import {Shot} from '../components/Shot';
 import {C, DISPLAY, s, TEXT_SHADOW} from '../theme';
-import {Caption, Clip, clipFrames, END_DEFAULT, SAFE_TOP, ShortDef, SQUARE_TOP} from './types';
+import {
+	Caption,
+	Clip,
+	clipFrames,
+	END_DEFAULT,
+	MUSIC_FROM,
+	MUSIC_SRC,
+	MUSIC_VOLUME,
+	SAFE_TOP,
+	ShortDef,
+	SQUARE_TOP,
+} from './types';
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 const LEFT = 80;
@@ -172,6 +183,7 @@ export const Short: React.FC<{def: ShortDef}> = ({def}) => {
 	});
 	const last = def.clips[def.clips.length - 1];
 	const p = def.presenter;
+	const music = def.music === false ? null : (def.music ?? {});
 	return (
 		<AbsoluteFill style={{background: C.ink}}>
 			{clips}
@@ -194,6 +206,17 @@ export const Short: React.FC<{def: ShortDef}> = ({def}) => {
 					<Flash at={0} strength={0.7} />
 				</Sequence>
 			))}
+			{music ? (
+				<Audio
+					src={staticFile(MUSIC_SRC)}
+					trimBefore={s(music.from ?? MUSIC_FROM)}
+					// Quick fade in so the first frame doesn't click; fade out under the end card.
+					volume={(f) =>
+						(music.volume ?? MUSIC_VOLUME) *
+						interpolate(f, [0, 6, durationInFrames - s(0.8), durationInFrames - 1], [0, 1, 1, 0], clamp)
+					}
+				/>
+			) : null}
 			{def.vo ? <Audio src={staticFile(def.vo)} /> : null}
 			{(def.sfx ?? []).map((x, i) => (
 				<Sequence key={`s${i}`} from={s(x.at)} durationInFrames={x.dur ? s(x.dur) : undefined}>

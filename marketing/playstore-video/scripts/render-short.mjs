@@ -3,7 +3,7 @@
 //   npm run short -- near-miss --final    1080p60     -> out/shorts/near-miss.mp4
 //   npm run short -- all [--final]
 import {spawnSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {readFileSync, renameSync} from 'node:fs';
 
 const args = process.argv.slice(2);
 const final = args.includes('--final');
@@ -26,4 +26,21 @@ for (const id of targets) {
 	const cmd = ['npx', 'remotion', 'render', `Short-${id}`, out, '--codec=h264', ...flags].join(' ');
 	const r = spawnSync(cmd, {stdio: 'inherit', shell: true});
 	if (r.status !== 0) process.exit(r.status ?? 1);
+	loudnorm(out);
+}
+
+/**
+ * TikTok, Reels and Shorts play everything near -14 LUFS; a mix left at Remotion's levels comes
+ * out ~9 dB quieter than the clips around it. Video stream is copied untouched.
+ */
+function loudnorm(file) {
+	const tmp = file.replace(/\.mp4$/, '.loud.mp4');
+	const af = 'loudnorm=I=-14:TP=-1.5:LRA=11';
+	const cmd = ['ffmpeg', '-y', '-v', 'error', '-i', file, '-c:v', 'copy', '-af', af, '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', tmp].join(' ');
+	const r = spawnSync(cmd, {stdio: 'inherit', shell: true});
+	if (r.status !== 0) {
+		console.error(`loudnorm failed for ${file}; kept the unnormalised render.`);
+		return;
+	}
+	renameSync(tmp, file);
 }

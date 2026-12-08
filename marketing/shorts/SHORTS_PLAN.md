@@ -49,7 +49,9 @@ Sources: [howtomarketagame: 7 TikTok tips](https://howtomarketagame.com/2022/02/
 - **Loop**: the last gameplay frame should flow back into the first.
 - **End card**, 2.4 s: logo, tagline, and the official Google Play and App Store badges, on screen for about 2 s.
 - **A question for the comments** in every pinned comment.
-- **No music in the render.** Add a trending sound in each app when posting (YouTube: Audio Library).
+- **The game's music is in every render** (`music` in shorts.ts, on by default) with sound effects
+  on the beats, normalised to -14 LUFS by `npm run short`. Scheduled posts (Buffer) can't attach a
+  platform sound, and silent shorts get swiped. A trending sound on top is optional, added in the app.
 - **No em dashes** in on-screen text, captions or comments.
 - **AI voice or AI person**: tick the AI label on every platform (TikTok "AI-generated content",
   Instagram "AI info", YouTube "altered or synthetic content"). The AI presenter is a narrator
