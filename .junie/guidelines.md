@@ -157,7 +157,13 @@ carries `proguard.map` for crash deobfuscation.
 
 - **Build number lives in THREE places - bump together**: `ios-shell/project.yml`
   `CFBundleVersion`, `ios-testflight.yml`'s `build_number` default, `android-shell` `versionCode`.
-- **Currently**: Android `versionCode` 38 / `versionName` "1.1.7", iOS `CFBundleVersion` 38 /
+- **Currently**: Android `versionCode` 39 / `versionName` "1.1.8", iOS `CFBundleVersion` 39 /
+  "1.1.8" (2026-12-13: build 39 = 38 plus the 1.1.8 Android audio fixes (AudioTrack crash guard,
+  no korlibs priming on Android, bgmusic decoded off the level load and cached) and level 9's
+  capture ending (`CaptureScene`). Tag `v1.1.8-39`. The capture scene has only been seen in desktop
+  frames - first thing to watch on a device.)
+  Before that:
+  Android `versionCode` 38 / `versionName` "1.1.7", iOS `CFBundleVersion` 38 /
   "1.1.7" (2026-11-15: build 38 = 37 plus Android's loading cover and sharp non-Latin in-game
   text - Real device bugs #13. Build 37 was uploaded to TestFlight ("UPLOAD SUCCEEDED with no
   errors", tag `v1.1.6-37`, Delivery UUID 8a2ef154-80ef-410f-bf39-cab936e0c09c) and its signed
