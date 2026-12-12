@@ -106,7 +106,8 @@ so `jvmTest` passing proves nothing here (2026-10-22: android-shell failed with 
 while jvmTest was green). Setup code that is not in a lambda counts; a local `fun` is its own method.
 Static set dressing went out that day (`buildWallStencils`, `buildFloorsAndExit`, `buildStaticDecor`):
 android 59,180 / 65,535, JVM 49,583 (android 58,071 on 2026-10-26, after the cone caches became
-`VisionCone`s). Measure with `javap -c -p` on
+`VisionCone`s; 56,976 on 2026-12-10). **`loadGameplayBitmaps` is now the closest: android 61,495** (same
+day) - split it before adding another level's art. Measure with `javap -c -p` on
 `android-shell/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes/game/scene/GameplayScene.class`
 after adding setup code; move another block into a local `fun` (or a file, as `MechanismSounds`,
 `VentFxAssets`) well before it nears the limit.
@@ -1991,6 +1992,27 @@ crate; a test asserts it), so every level 8 retune carries over. `hasRain = true
     kept). REMOTE_TRIGGER records the LEVER event too. Other powerups need nothing. Level 9's own
     respawn doesn't reset the echo; its passed events are re-applied after the mechanisms reset
     (`EchoRunner.passedEvents`).
+
+- **The ending - the figure is captured** (`CaptureScene.kt`, `LevelData.endsWithCapture`,
+  2026-12-10: "all the lasers and bots stop and some guards come in the bottom part of the end and
+  implies the person on bottom got captured"; leads into levels 10/11). ~6s between the exit and the
+  win card: every beam and bot goes dead, two guards walk in from the left and one from the right
+  along the floor, the figure looks both ways and goes down on the crouch clip between their torches,
+  the player watching from the table above. A figure still on his way (a player quicker than the
+  recording) walks in from the view's left edge first, ~3s more. No skip.
+  - **It plays AFTER completion**: `isLevelComplete`, the save, coins and unlock all happen in the exit
+    as before; only the review prompt, success sound and win card wait (`showLevelResult`). So scene
+    code that means "the result is up" must test `isLevelComplete && !isCaptureScenePlaying`.
+  - Its guards are NOT in `GameWorld.allGuards` (nothing detects or collides with them); drawn by
+    `CaptureSceneView.kt`, beams BEHIND the figure (in front, three additive beams washed him out).
+    The figure is driven through `EchoRunner.direct` (`EchoState.DIRECTED`).
+  - **Guards walking together must not march in step** (owner: "very weird"). The gait is driven by
+    distance, so equal speeds off the same foot are the same frame all the way: each gets his own
+    `Guard.walkPhaseAtStart`, pace, stopping moment and idle start frame. A bigger pace difference
+    drifts the pair back INTO step on wide screens; `testTheGuardsDoNotMarchInStep` checks 593-1067
+    units of view.
+  - `CaptureSceneTest` (7). Both cases seen in frames rendered on desktop at 1040x480; **not heard, not
+    run on Android or iOS, not seen on other aspects**.
 
 ### Level 10 ("10: Below the Yard") - `LEVEL_10_LAYOUT`, level 7's mechanics recombined
 

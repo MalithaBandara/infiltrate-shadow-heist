@@ -276,7 +276,8 @@ class RunRecorder(val cartIds: List<String>, val worldTracks: List<String> = emp
     }
 }
 
-enum class EchoState { PLAYING, FINISHED }
+/** DIRECTED: off the recording and moved by [CaptureScene] ([EchoRunner.direct]). */
+enum class EchoState { PLAYING, FINISHED, DIRECTED }
 
 /**
  * Level 9's echo: the operative's own level 8 run, played back in the same yard a step ahead of
@@ -363,6 +364,13 @@ class EchoRunner(val recording: RunRecording) {
             nextEvent++
         }
         return current
+    }
+
+    /** Takes it off the recording and puts it at [sample] - the end of level 9 ([CaptureScene]). */
+    fun direct(sample: RunSample) {
+        state = EchoState.DIRECTED
+        current = sample
+        isSeeingPlayer = false
     }
 
     /** The events it has already played - re-applied when a respawn resets the level's mechanisms. */

@@ -600,6 +600,11 @@ data class LevelData(
      */
     val replaysRunOf: String? = null,
     /**
+     * Once the level is complete, the machines go dead and guards walk in and take the figure
+     * ([replaysRunOf]) on the floor below, before the win card - see [CaptureScene].
+     */
+    val endsWithCapture: Boolean = false,
+    /**
      * The level's own optional objective - star 2 and the HUD's middle objective row. Every
      * shipped level 1-9 has one; null (levels 10-12) keeps the old star 2, "no alerts raised"
      * ([LevelResult.wasDetected]).
@@ -4398,6 +4403,7 @@ data class LevelData(
             // yard as an EchoRunner - a guard's cone and ears, and it pulls the lever that empties
             // the swing hook when the recording does.
             replaysRunOf = "level_8",
+            endsWithCapture = true,
             // Level 2's rain and thunder (RainEffect: the rain, the sky lightning behind the
             // silhouettes and the delayed thunderclap) - "add rain and thunder to level 9 (copy it
             // from level 2)", 2026-09-29.

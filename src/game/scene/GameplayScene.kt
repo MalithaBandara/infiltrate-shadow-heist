@@ -1652,6 +1652,9 @@ class GameplayScene(
         val echoCone = if (echo != null) LightConeView().addTo(worldView) else null
         // Rebuilt only when its lens, facing or a sight blocker in reach changed, like the guards'.
         val echoConeShape = VisionCone()
+        // Level 9's ending (CaptureSceneView): the torches of the guards who take him light what is
+        // behind him - over him, three additive beams washed him out to a ghost as he was caught.
+        val captureBeams = worldView.container()
         val echoContainer = if (echo != null) worldView.container().xy(echo.x, echo.y) else null
         val echoBaseScale = world.player.visualHeight / PlayerAnimations.SOURCE_SILHOUETTE_HEIGHT
         val echoImage = echoContainer?.image(playerAnimations.idle.getSprite(0), Anchor2D(0.5, PlayerAnimations.SOURCE_FEET_Y / PlayerAnimations.SOURCE_FRAME_HEIGHT))?.also {
@@ -1662,6 +1665,7 @@ class GameplayScene(
         echoContainer?.alpha = 0.82
         var echoGaitDistance = 0.0
         var echoPrevX = echo?.x ?: 0.0
+        val captureView = CaptureSceneView(world, captureBeams, worldView.container(), guardAnimations, sounds, sfxContext)
 
         // Freight lifts (LevelLayout.lifts - level 10's end, level 11): elevator.png, a cage's
         // railing on a deck slab (cut by tools/art/prep_elevator.py - see ELEVATOR_*). The deck is
@@ -1994,7 +1998,7 @@ class GameplayScene(
             val baseVol = GameAudio.BG_MUSIC_GAIN * musicVolume().toDouble()
             val targetVol = (if (!GameAppLifecycle.isForeground) {
                 0.0
-            } else if (isPaused || world.isGameOver || world.isLevelComplete) {
+            } else if (isPaused || world.isGameOver || (world.isLevelComplete && !world.isCaptureScenePlaying)) {
                 baseVol * 0.35
             } else {
                 baseVol
@@ -2059,7 +2063,7 @@ class GameplayScene(
         }
         fun syncAmbient(dtSec: Double) {
             if (startDormant) return
-            val quiet = if (isPaused || world.isGameOver || world.isLevelComplete) 0.35 else 1.0
+            val quiet = if (isPaused || world.isGameOver || (world.isLevelComplete && !world.isCaptureScenePlaying)) 0.35 else 1.0
             val master = sfxVolume().toDouble() * quiet * (if (GameAppLifecycle.isForeground) 1.0 else 0.0)
 
             ambient.set("rain", sounds.rain,
@@ -3325,6 +3329,30 @@ class GameplayScene(
         // One per attempt: RETRY / NEXT MISSION build a fresh GameplayScene, checkpoint respawns don't.
         GameAnalytics.levelStart(levelData.id)
 
+        // What follows a completed level on screen, once its ending (if it has one) has played.
+        var resultAfterCapture: (() -> Unit)? = null
+        fun showLevelResult(result: LevelResult, earnedCoins: Int) {
+            // Store review: once per milestone (levels 3, 6, 9, 12), at the first completed level
+            // once that milestone is done - see ReviewPrompt (it used to ask on every level 3
+            // completion, and never at all for players who had finished level 3 before the
+            // trigger moved there).
+            // getOrNull, not storage[key]: KorGE's get operator throws for a key never written, and
+            // user_review_milestone is unwritten until the first ask - builds 32 and 33 threw here
+            // on every completion, before the win card below. Nothing about a review request may
+            // keep the player from their result, hence the catch.
+            try {
+                val reviewPrompt = ReviewPrompt(getRaw = { views.storage.getOrNull(it) }, setRaw = { k, v -> views.storage[k] = v })
+                if (reviewPrompt.claimAfterLevelComplete(levelStorage)) {
+                    getInAppReviewBridge().requestReview()
+                }
+            } catch (e: Throwable) {
+                println("[ReviewPrompt] skipped: $e")
+            }
+
+            sounds.missionSuccess.playSfx(sfxContext, GameAudio.MISSION_SUCCESS_GAIN, sfxVolume(), GameAudio.SfxFile.MISSION_SUCCESS)
+            winOverlay.show(result, earnedCoins)
+        }
+
         world.onLevelComplete = {
             val result = world.getLevelResult()
             // Checked before saveResult() overwrites it - this is how many *distinct* levels have
@@ -3364,31 +3392,20 @@ class GameplayScene(
             }
             refreshProfile()
 
-            // Store review: once per milestone (levels 3, 6, 9, 12), at the first completed level
-            // once that milestone is done - see ReviewPrompt (it used to ask on every level 3
-            // completion, and never at all for players who had finished level 3 before the
-            // trigger moved there).
-            // getOrNull, not storage[key]: KorGE's get operator throws for a key never written, and
-            // user_review_milestone is unwritten until the first ask - builds 32 and 33 threw here
-            // on every completion, before the win card below. Nothing about a review request may
-            // keep the player from their result, hence the catch.
-            try {
-                val reviewPrompt = ReviewPrompt(getRaw = { views.storage.getOrNull(it) }, setRaw = { k, v -> views.storage[k] = v })
-                if (reviewPrompt.claimAfterLevelComplete(levelStorage)) {
-                    getInAppReviewBridge().requestReview()
-                }
-            } catch (e: Throwable) {
-                println("[ReviewPrompt] skipped: $e")
-            }
-
             // The primary resolves at the same instant the level does, by definition; an optional
             // one still open is judged now (GameWorld.bonusObjectiveState).
             objMainState = 1
             setObjMark(objMainMark, 1)
             syncBonusMark()
 
-            sounds.missionSuccess.playSfx(sfxContext, GameAudio.MISSION_SUCCESS_GAIN, sfxVolume(), GameAudio.SfxFile.MISSION_SUCCESS)
-            winOverlay.show(result, earnedCoins)
+            // Level 9 plays its ending first (CaptureScene). Everything above is already saved, so
+            // leaving in the middle of it costs the player nothing.
+            if (world.isCaptureScenePlaying) {
+                sounds.leverThrow.playSfx(sfxContext, GameAudio.LEVER_THROW_GAIN, sfxVolume(), GameAudio.SfxFile.LEVER_THROW)
+                resultAfterCapture = { showLevelResult(result, earnedCoins) }
+            } else {
+                showLevelResult(result, earnedCoins)
+            }
         }
 
         checkpointRespawnTimer = 0.0
@@ -3625,6 +3642,12 @@ class GameplayScene(
                 controlsContainer.visible = true
             }
 
+            // Nothing to press and nothing to read while level 9's ending plays.
+            if (world.isCaptureScenePlaying) {
+                hudLayer.visible = false
+                controlsContainer.visible = false
+            }
+
             pauseOverlay.visible = isPaused && !(Platform.isJvm && debugHideAllUi)
 
             // Everything below reads volumes and the powerup inventory off cachedProfile, which
@@ -3640,7 +3663,7 @@ class GameplayScene(
             val onHold = isPaused || !GameAppLifecycle.isForeground
             world.isSuspended = onHold
 
-            if (onHold || world.isLevelComplete || world.isGameOver) {
+            if (onHold || (world.isLevelComplete && !world.isCaptureScenePlaying) || world.isGameOver) {
                 if (world.isLevelComplete || world.isGameOver) {
                     tutorialLayer.visible = false
                 }
@@ -3655,11 +3678,13 @@ class GameplayScene(
             totalElapsedSeconds += dtSec
 
             // Read Inputs (Merging Keyboard + On-Screen Touch Controls)
-            val leftPressed = views.input.keys[Key.LEFT] || views.input.keys[Key.A] || touchLeft
-            val rightPressed = views.input.keys[Key.RIGHT] || views.input.keys[Key.D] || touchRight
+            // Level 9's ending takes none: a button still held from the run must not walk him on the spot.
+            val inPlay = !world.isCaptureScenePlaying
+            val leftPressed = inPlay && (views.input.keys[Key.LEFT] || views.input.keys[Key.A] || touchLeft)
+            val rightPressed = inPlay && (views.input.keys[Key.RIGHT] || views.input.keys[Key.D] || touchRight)
             val tapFromTouch = touchRightTap
             touchRightTap = false
-            val forwardTap = views.input.keys.justPressed(Key.RIGHT) || views.input.keys.justPressed(Key.D) || tapFromTouch || (rightPressed && !prevRightPressed)
+            val forwardTap = inPlay && (views.input.keys.justPressed(Key.RIGHT) || views.input.keys.justPressed(Key.D) || tapFromTouch || (rightPressed && !prevRightPressed))
             prevRightPressed = rightPressed
             val jumpPressed = views.input.keys[Key.UP] || views.input.keys[Key.W] || views.input.keys[Key.SPACE] || touchJump || touchJumpTap
             touchJumpTap = false
@@ -4185,6 +4210,15 @@ class GameplayScene(
 
             // Update domain simulation (interact button activates mechanisms, jump button triggers jump/vault/climb/mantle)
             world.update(dtSec, moveInput, jumpPressed, crouchPressed, interactPressed, forwardTap = forwardTap)
+            captureView.update(sfxVolume())
+            resultAfterCapture?.let { show ->
+                if (!world.isCaptureScenePlaying) {
+                    resultAfterCapture = null
+                    hudLayer.visible = !(Platform.isJvm && debugHideAllUi)
+                    controlsContainer.visible = hudLayer.visible
+                    show()
+                }
+            }
 
             // Sync visual positions
             playerContainer.xy(world.player.x, world.player.y)
@@ -4303,6 +4337,8 @@ class GameplayScene(
             // ramp that stops, so this only ever binds for one frame after a cut - but a camera
             // past the level's own edge is a black bar, so it is clamped anyway.
             worldView.x = cameraFollow.position.coerceIn(minX, 0.0)
+            world.visibleLeft = -worldView.x / worldZoom
+            world.visibleRight = (currentCanvasW - worldView.x) / worldZoom
             val baseWorldViewY = if (bgFileName == "bglvl7.png") {
                 val lvl7GroundY = world.platforms.firstOrNull { it.y >= 400.0 && it.width >= 1000.0 }?.y ?: 440.0
                 level7FloorScreenY(currentCanvasH) - (lvl7GroundY * worldZoom)
@@ -5302,7 +5338,7 @@ class GameplayScene(
             // for the gaits, the climb's own progress).
             if (echo != null && echoContainer != null && echoImage != null) {
                 val s = echo.current
-                val playing = echo.state == EchoState.PLAYING
+                val playing = echo.state != EchoState.FINISHED
                 val stepDx = echo.x - echoPrevX
                 echoPrevX = echo.x
                 if (kotlin.math.abs(stepDx) < 40.0) echoGaitDistance += kotlin.math.abs(stepDx)
@@ -5346,7 +5382,8 @@ class GameplayScene(
                         }
                         s.isCrouching -> {
                             frame = if (moving) loop(playerAnimations.crouchwalk, PlayerAnimations.CROUCHWALK_LOOP_START, PlayerAnimations.CROUCHWALK_LOOP_LENGTH, crouchwalkCycleDistance)
-                            else playerAnimations.crouch.getSprite(PlayerAnimations.CROUCH_LAST)
+                            // Going down between the guards (CaptureScene), by how far he has got.
+                            else playerAnimations.crouch.getSprite(if (echo.state == EchoState.DIRECTED) (s.phase * PlayerAnimations.CROUCH_LAST).toInt() else PlayerAnimations.CROUCH_LAST)
                             sy = h
                         }
                         moving -> { frame = loop(playerAnimations.walk, PlayerAnimations.WALK_LOOP_START, PlayerAnimations.WALK_LOOP_LENGTH, walkCycleDistance); sy = h }
@@ -5493,7 +5530,7 @@ class GameplayScene(
 
             // The echo's cone: a guard's beam, from its eyes, the way it is facing right now.
             if (echo != null && echoCone != null) {
-                if (world.activePowerups.isPhantomCloakActive) {
+                if (world.activePowerups.isPhantomCloakActive || echo.state == EchoState.DIRECTED) {
                     echoCone.clear()
                     echoConeShape.reset()
                 } else if (echoConeShape.update(echo.eyePosition, echo.facingAngle, echo.visionRange, echo.visionFov, world.sightBlockers)) {

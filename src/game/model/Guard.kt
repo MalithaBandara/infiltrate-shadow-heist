@@ -45,7 +45,12 @@ data class Guard(
      */
     var visionTilt: Double = 0.0,
     /** See GuardSpawn.catchTimeScale. */
-    val catchTimeScale: Double = 1.0
+    val catchTimeScale: Double = 1.0,
+    /**
+     * Where in his walk cycle (0..1) he sets off. 0 for everyone who walks alone; guards walking
+     * together each take their own, or they march in step ([CaptureScene]).
+     */
+    val walkPhaseAtStart: Double = 0.0
 ) {
     var state: GuardState = GuardState.PATROL
         private set
@@ -83,11 +88,11 @@ data class Guard(
         private set
 
     /**
-     * 0..1 through his walk cycle: one cycle per [WALK_STRIDE_PER_HEIGHT] heights walked, from 0
-     * each time he sets off. GameplayScene draws the walk frame from it, and GameWorld reads where
+     * 0..1 through his walk cycle: one cycle per [WALK_STRIDE_PER_HEIGHT] heights walked, from
+     * [walkPhaseAtStart] each time he sets off. GameplayScene draws the walk frame from it, and GameWorld reads where
      * his weight is from it ([GuardWalkStance]) - one number, so the two cannot disagree.
      */
-    var walkPhase: Double = 0.0
+    var walkPhase: Double = walkPhaseAtStart
         private set
 
     val bounds: Rect get() = Rect(x, y, width, height)
@@ -232,7 +237,7 @@ data class Guard(
             GuardState.INVESTIGATING -> updateInvestigating(dt)
         }
         if (isWalking) {
-            if (!wasWalking) walkPhase = 0.0
+            if (!wasWalking) walkPhase = walkPhaseAtStart
             walkPhase = (walkPhase + abs(x - before) / (height * WALK_STRIDE_PER_HEIGHT)) % 1.0
         }
     }

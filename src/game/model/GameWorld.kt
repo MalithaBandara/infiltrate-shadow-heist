@@ -1256,6 +1256,7 @@ data class GameWorld(
         currentManualCheckpointIndex = -1
         isGameOver = false
         isLevelComplete = false
+        captureScene = null
         isSpotted = false
         alertProgress = 0.0
         spottedCount = 0
@@ -1939,9 +1940,53 @@ data class GameWorld(
         interactInput: Boolean,
         forwardTap: Boolean = false
     ) {
-        if (isSuspended || isLevelComplete || isGameOver) return
+        if (isSuspended) return
+        captureScene?.let { updateCaptureScene(it, dt) }
+        if (isLevelComplete || isGameOver) return
         tick(dt, moveInput, jumpInput, crouchInput, interactInput, forwardTap)
         tickObserver?.invoke(this)
+    }
+
+    // ---- the end of level 9 (LevelData.endsWithCapture) ----
+
+    /** The figure being taken, from the moment the level is complete - null before that and on every other level. */
+    var captureScene: CaptureScene? = null
+        private set
+
+    /** The level is over but its ending is still playing: the win card waits for it. */
+    val isCaptureScenePlaying: Boolean get() = captureScene?.isPlaying == true
+
+    /**
+     * The stretch of the level on screen, kept up to date by the scene, for [CaptureScene]'s guards
+     * to walk in from outside of. Unset (tests), a phone's worth around the exit is used.
+     */
+    var visibleLeft: Double = Double.NaN
+    var visibleRight: Double = Double.NaN
+
+    private fun startCaptureScene() {
+        if (!levelData.endsWithCapture) return
+        val figure = echo ?: return
+        // Dead for good: nothing of the yard is updated again (this world's tick is over).
+        for (laser in lasers) {
+            laser.disable()
+            laser.update(totalElapsedSeconds)
+        }
+        for (bot in cameraBots) bot.deactivate()
+        isEchoDetecting = false
+        captureScene = CaptureScene(
+            echo = figure,
+            floorY = platforms.firstOrNull { it.y > 300.0 }?.y ?: 440.0,
+            viewLeft = if (visibleLeft.isNaN()) exitZone.x - 360.0 else visibleLeft,
+            viewRight = if (visibleRight.isNaN()) worldWidth else visibleRight
+        )
+    }
+
+    private fun updateCaptureScene(scene: CaptureScene, dt: Double) {
+        if (!scene.isPlaying) return
+        scene.update(dt)
+        // He only comes to a stand (or lands) where he is. Nothing else moves any more, so what the
+        // last tick gave him to stand on still holds.
+        player.update(dt, 0.0, false, crouchInput = false, platforms = playerPlatformsScratch)
     }
 
     private fun tick(
@@ -2636,6 +2681,7 @@ data class GameWorld(
             detectingGuards = emptyList()
             detectingCameras = emptyList()
             detectingCameraBots = emptyList()
+            startCaptureScene()
             onLevelComplete?.invoke()
             onLevelCompleteResult?.invoke(getLevelResult())
             return
